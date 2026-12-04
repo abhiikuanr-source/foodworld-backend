@@ -1,4 +1,10 @@
 // api/refund-order.js
+const checkRateLimit = require('./rateLimiter');
+
+// Handler ke shuru mein:
+if (!checkRateLimit(req, 15, 60000)) {
+  return res.status(429).json({ success: false, error: 'Too many requests. Please slow down.' });
+}
 const Razorpay = require('razorpay');
 const admin = require('firebase-admin');
 
