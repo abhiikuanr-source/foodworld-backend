@@ -47,10 +47,11 @@ module.exports = async (req, res) => {
           },
           android: {
             priority: "high",
-            ttl: 60 * 1000,
+            // ✅ FIX 1: TTL 24 Ghante kiya (Phone lock hone par expire nahi hoga)
+            ttl: 24 * 60 * 60 * 1000,
             notification: {
               channelId: "fw_kitchen_siren_v4",
-              sound: "kitchen_siren",
+              sound: "default",
               defaultSound: true,
               defaultVibrateTimings: true,
               priority: "max",
@@ -62,9 +63,40 @@ module.exports = async (req, res) => {
             type: "NEW_ORDER",
             amount: String(totalAmount || "0")
           }
-        }).then(() => console.log("✅ Kitchen FCM Sent"))
+        }).then(() => console.log("✅ Kitchen FCM Sent Successfully"))
           .catch(err => console.error("❌ Kitchen FCM Failed:", err.message))
       );
+    } else {
+      console.warn(`⚠️ Kitchen Token Missing for Restaurant: ${restaurantId}`);
+    }
+
+    // =========================================================
+    // 📲 POINT 4: WHATSAPP ORDER ALERT FALLBACK (SHADOW MODE)
+    // =========================================================
+    if (process.env.WHATSAPP_API_TOKEN && process.env.WHATSAPP_API_URL) {
+      const restDataSnap = await db.ref(`restaurants/${restaurantId}`).once('value');
+      const restPhone = restDataSnap.val()?.phone;
+
+      if (restPhone) {
+        dispatchPromises.push(
+          fetch(process.env.WHATSAPP_API_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': `Bearer ${process.env.WHATSAPP_API_TOKEN}`
+            },
+            body: JSON.stringify({
+              phone: String(restPhone).replace(/[^0-9]/g, ''),
+              template_name: 'new_kitchen_order_alert',
+              parameters: [
+                { name: 'orderId', value: String(orderId).slice(-6) },
+                { name: 'amount', value: String(totalAmount) }
+              ]
+            })
+          }).then(() => console.log("📲 Kitchen WhatsApp Alert Sent"))
+            .catch(e => console.warn("WhatsApp Fallback Note:", e.message))
+        );
+      }
     }
 
     // =========================================================
@@ -95,7 +127,8 @@ module.exports = async (req, res) => {
           },
           android: {
             priority: "high",
-            ttl: 60 * 1000,
+            // ✅ FIX 1: TTL 24 Ghante kiya
+            ttl: 24 * 60 * 60 * 1000,
             notification: {
               channelId: "fw_rider_siren_v4",
               sound: "default",
@@ -110,9 +143,17 @@ module.exports = async (req, res) => {
             type: "NEW_TASK",
             amount: String(totalAmount || "0")
           }
-        }).then(res => console.log(`✅ Riders Multicast Sent: ${res.successCount} Success`))
-          .catch(err => console.error("❌ Riders Multicast Failed:", err.message))
+        }).then(res => {
+          console.log(`✅ Riders Multicast: ${res.successCount} Success | ${res.failureCount} Failed`);
+          if (res.failureCount > 0) {
+            res.responses.forEach((resp, idx) => {
+              if (!resp.success) console.error(`❌ Rider ${idx} Token Failed:`, resp.error?.message);
+            });
+          }
+        }).catch(err => console.error("❌ Riders Multicast Exception:", err.message))
       );
+    } else {
+      console.warn("⚠️ No active online rider tokens found.");
     }
 
     // =========================================================
@@ -140,7 +181,8 @@ module.exports = async (req, res) => {
           },
           android: {
             priority: "high",
-            ttl: 60 * 1000,
+            // ✅ FIX 1: TTL 24 Ghante kiya
+            ttl: 24 * 60 * 60 * 1000,
             notification: {
               channelId: "fw_admin_orders_v3",
               sound: "default",
@@ -155,12 +197,12 @@ module.exports = async (req, res) => {
             type: "ADMIN_RADAR_ALERT",
             amount: String(totalAmount || "0")
           }
-        }).then(res => console.log(`✅ Admin Multicast Sent: ${res.successCount} Success`))
-          .catch(err => console.error("❌ Admin Multicast Failed:", err.message))
+        }).then(res => {
+          console.log(`✅ Admin Multicast: ${res.successCount} Success | ${res.failureCount} Failed`);
+        }).catch(err => console.error("❌ Admin Multicast Failed:", err.message))
       );
     }
 
-    // Saare pushes parallel run honge aur kisi ek ke fail hone par doosra nahi rukega
     await Promise.allSettled(dispatchPromises);
     console.log(`==================================================\n`);
 
